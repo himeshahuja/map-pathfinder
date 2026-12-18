@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Button, Paper, Tag } from './design';
 import { ALGORITHMS, type AlgoKey } from './map/algorithms';
 import { Pathfinder, SPEEDS, fmtKm, type Result, type StatusKind } from './map/Pathfinder';
 import type { Theme } from './map/maps';
 
-const THEME_KEY = 'mapPathfinder.theme';
+const THEME_KEY = 'mapPathfinder.basemap';
 const ALGO_KEYS = Object.keys(ALGORITHMS) as AlgoKey[];
+const THEMES: { key: Theme; label: string }[] = [
+  { key: 'cardstock', label: 'Cardstock' },
+  { key: 'forest', label: 'Forest' },
+];
 
 function loadTheme(): Theme {
-  try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+  try { return localStorage.getItem(THEME_KEY) === 'forest' ? 'forest' : 'cardstock'; } catch { return 'cardstock'; }
 }
 
 export default function App() {
@@ -64,101 +69,107 @@ export default function App() {
   const shortest = lengths.length ? Math.min(...lengths) : null;
 
   return (
-    <>
+    <Paper>
       <div className="map-wrap" ref={wrapRef}>
         <div className="map" ref={mapRef} />
         <canvas ref={exploredRef} />
         <canvas ref={topRef} />
       </div>
 
-      <aside className="panel">
-        <header>
-          <div>
-            <h1>
-              <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" className="logo" width={26} height={26} />
-              Map Pathfinder
-            </h1>
-            <p className="hint">Search algorithms racing across real road networks.</p>
+      <aside className="panel" aria-label="Map Pathfinder controls">
+        <header className="panel__head">
+          <div className="panel__title">
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width={32} height={32} />
+            <h1>Map Pathfinder</h1>
           </div>
-          <div className="theme-toggle" role="group" aria-label="Map theme">
-            {(['dark', 'light'] as const).map((t) => (
-              <button key={t} className={theme === t ? 'on' : ''} aria-label={`${t === 'dark' ? 'Dark' : 'Light'} map`} onClick={() => setTheme(t)}>
-                {t === 'dark' ? 'Dark' : 'Light'}
+          <p className="panel__lede">Search algorithms racing across real road networks.</p>
+          <div className="basemap" role="group" aria-label="Basemap">
+            {THEMES.map((t) => (
+              <button key={t.key} type="button" aria-pressed={theme === t.key} onClick={() => setTheme(t.key)}>
+                {t.label}
               </button>
             ))}
           </div>
         </header>
 
-        <form className="search" onSubmit={search}>
-          <input type="search" placeholder="Jump to a place…" autoComplete="off" spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />
-          <button type="submit">Go</button>
-        </form>
+        <div className="panel__body">
+          <form className="search" onSubmit={search}>
+            <label className="label" htmlFor="place">Jump to a place</label>
+            <div className="search__row">
+              <input id="place" className="field__input" type="search" placeholder="City, street or landmark" autoComplete="off"
+                spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} />
+              <Button type="submit" variant="secondary">Go</Button>
+            </div>
+          </form>
 
-        <div className="field">
-          <label htmlFor="algo">Algorithm</label>
-          <select id="algo" value={algo} onChange={(e) => chooseAlgo(e.target.value as AlgoKey)}>
-            {ALGO_KEYS.map((k) => <option key={k} value={k}>{ALGORITHMS[k].name}</option>)}
-          </select>
-          <p className="hint">{ALGORITHMS[algo].desc}</p>
-        </div>
+          <div className="control">
+            <label className="label" htmlFor="algo">Algorithm</label>
+            <div className="select">
+              <select id="algo" className="field__input" value={algo} onChange={(e) => chooseAlgo(e.target.value as AlgoKey)}>
+                {ALGO_KEYS.map((k) => <option key={k} value={k}>{ALGORITHMS[k].name}</option>)}
+              </select>
+            </div>
+            <p className="note">{ALGORITHMS[algo].desc}</p>
+          </div>
 
-        <div className="field">
-          <label htmlFor="speed">
-            Speed <span className="muted">{SPEEDS[speed - 1].toLocaleString()} nodes/frame</span>
+          <div className="control">
+            <label className="label" htmlFor="speed">
+              Speed <span className="label__value">{SPEEDS[speed - 1].toLocaleString()} nodes / frame</span>
+            </label>
+            <input type="range" id="speed" min={1} max={10} value={speed} onChange={(e) => setSpeed(+e.target.value)} />
+          </div>
+
+          <label className="check">
+            <input type="checkbox" checked={oneway} onChange={(e) => { setOneway(e.target.checked); pf.current?.setOneway(e.target.checked); }} />
+            Respect one-way streets
           </label>
-          <input type="range" id="speed" min={1} max={10} value={speed} onChange={(e) => setSpeed(+e.target.value)} />
+
+          <div className="actions">
+            <Button disabled={!ready} onClick={() => pf.current?.startRun(algo)}>Run</Button>
+            <Button variant="secondary" disabled={!ready} onClick={() => pf.current?.compareAll()}>Compare all</Button>
+            <Button variant="secondary" onClick={() => pf.current?.clear()}>Clear</Button>
+          </div>
+
+          <p className={`status ${status.kind}`} role="status">{status.text}</p>
+          <p className="live">{live}</p>
+
+          {results.map.size > 0 && (
+            <table className="results">
+              <thead><tr><th>Algorithm</th><th>Visited</th><th>Length</th><th>Time</th></tr></thead>
+              <tbody>
+                {ALGO_KEYS.filter((k) => results.map.has(k)).map((k) => {
+                  const r = results.map.get(k)!;
+                  let tag = null;
+                  if (r.length != null && shortest != null) {
+                    const over = (r.length / shortest - 1) * 100;
+                    tag = over < 0.05
+                      ? <Tag variant="final">Shortest</Tag>
+                      : <Tag>+{over.toFixed(over < 10 ? 1 : 0)}%</Tag>;
+                  }
+                  return (
+                    <tr key={k} className={k === results.shown ? 'active' : ''} onClick={() => pf.current?.replay(k)}>
+                      <td>{ALGORITHMS[k].name}</td>
+                      <td>{r.visited == null ? '–' : r.visited.toLocaleString()}</td>
+                      <td>{r.overBudget ? <Tag variant="archive">Map limit</Tag> : <>{fmtKm(r.length)}{tag}</>}</td>
+                      <td>{r.ms == null ? '–' : `${r.ms < 10 ? r.ms.toFixed(1) : Math.round(r.ms)} ms`}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+
+          <ul className="legend">
+            <li><i className="key key--start" />Start</li>
+            <li><i className="key key--goal" />Goal</li>
+            <li><i className="key key--fwd" />Explored</li>
+            <li><i className="key key--bwd" />Explored from goal</li>
+            <li><i className="key key--path" />Path</li>
+          </ul>
+
+          <p className="credit">Road data © OpenStreetMap contributors</p>
         </div>
-
-        <label className="check">
-          <input type="checkbox" checked={oneway} onChange={(e) => { setOneway(e.target.checked); pf.current?.setOneway(e.target.checked); }} />
-          {' '}Respect one-way streets
-        </label>
-
-        <div className="buttons">
-          <button className="primary" disabled={!ready} onClick={() => pf.current?.startRun(algo)}>Run</button>
-          <button disabled={!ready} onClick={() => pf.current?.compareAll()}>Compare all</button>
-          <button onClick={() => pf.current?.clear()}>Clear</button>
-        </div>
-
-        <p className={`status ${status.kind}`}>{status.text}</p>
-        <p className="live">{live}</p>
-
-        {results.map.size > 0 && (
-          <table>
-            <thead><tr><th>Algorithm</th><th>Visited</th><th>Length</th><th>Time</th></tr></thead>
-            <tbody>
-              {ALGO_KEYS.filter((k) => results.map.has(k)).map((k) => {
-                const r = results.map.get(k)!;
-                let tag = null;
-                if (r.length != null && shortest != null) {
-                  const over = (r.length / shortest - 1) * 100;
-                  tag = over < 0.05
-                    ? <div className="tag">shortest</div>
-                    : <div className="tag worse">+{over.toFixed(over < 10 ? 1 : 0)}%</div>;
-                }
-                return (
-                  <tr key={k} className={k === results.shown ? 'active' : ''} onClick={() => pf.current?.replay(k)}>
-                    <td>{ALGORITHMS[k].name}</td>
-                    <td>{r.visited == null ? '–' : r.visited.toLocaleString()}</td>
-                    <td>{r.overBudget ? <span className="tag worse">hit map limit</span> : <>{fmtKm(r.length)}{tag}</>}</td>
-                    <td>{r.ms == null ? '–' : `${r.ms < 10 ? r.ms.toFixed(1) : Math.round(r.ms)} ms`}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-
-        <ul className="legend">
-          <li><i className="dot start" />Start</li>
-          <li><i className="dot end" />Goal</li>
-          <li><i className="bar fwd" />Explored</li>
-          <li><i className="bar bwd" />Explored from goal</li>
-          <li><i className="bar path" />Path</li>
-        </ul>
-
-        <footer className="hint">Road data © OpenStreetMap contributors</footer>
       </aside>
-    </>
+    </Paper>
   );
 }

@@ -69,7 +69,8 @@ Every README opens with `docs/demo.gif`, a short recording of the live project d
 | Content | the real app, recorded from the live site, no cursor, no browser chrome |
 
 - Show the moment that explains the project: the search spreading across the map, the leader election, the solver clearing the board.
-- Record at `deviceScaleFactor: 1` at 1200 × 750 with Playwright, then convert with ffmpeg using a generated palette (`palettegen` / `paletteuse`) to keep the cardstock and forest colours accurate.
+- Record at 1200 × 750 and `deviceScaleFactor: 1` with Playwright, capturing **lossless PNG frames** through the DevTools screencast (`Page.startScreencast` with `format: 'png'`), not Playwright's video recorder. Video compression turns the static paper grain into noise that changes every frame, which pushes the GIF past 5 MB; lossless frames keep the grain identical between frames, so only the moving parts are encoded (Map Pathfinder: 6.6 MB from video, 1.0 MB from PNG frames).
+- Assemble the frames with their real timestamps (ffmpeg `concat` with per-frame `duration`), resample to 15 fps, and convert with a generated palette (`palettegen`, then `paletteuse=dither=bayer:diff_mode=rectangle`) so cardstock and forest stay accurate. Hold the last frame for about 2 seconds before the loop restarts.
 - Non-web projects record their CLI or benchmark in a terminal set in the design palette: `forest-deep` background, `cardstock` text, IBM Plex Mono.
 - Older still screenshots (`docs/screenshot.jpg`) are replaced by the GIF.
 
@@ -154,16 +155,17 @@ Every push to `main` runs the tests, builds the site and publishes it to GitHub 
 
 ## This repo
 
-Checked against this standard on 2026-12-18.
+Checked against this standard on 2026-12-18. This repo was the pilot for the standard.
 
 **Already standard**
 
 - **Name:** `map-pathfinder` / Map Pathfinder everywhere.
 - **Stack and deploy:** React + TypeScript + Vite, Vitest, `deploy.yml`.
+- **Design:** on Cardstock & Forest. The panel is built from `src/design/`, the page sits under `<Paper>`, and the basemap is recoloured into the palette, with Cardstock and Forest in place of the old light and dark maps. `src/design/tokens.ts` also carries `onForest` and `onForestSoft`, which `tokens.css` already had.
+- **Favicon:** `public/favicon.svg`, redrawn to section 3.
+- **Demo GIF:** `docs/demo.gif`, 1200 × 750, 7.8 s, 1.0 MB.
+- **README:** follows the section 5 template.
 
 **To do**
 
-- [ ] **Design:** not yet on Cardstock & Forest. It uses its own dark palette. There is no `src/design/` folder and the app is not wrapped in `<Paper>`. The MapLibre basemap and canvas layers should take colours from `tokens.ts`.
-- [ ] **Favicon:** the icon is `public/logo.svg`. Rename it to `public/favicon.svg`, update `index.html` and the README, and redraw it to section 3.
-- [ ] **Demo GIF:** only a still `docs/screenshot.jpg`. Replace it with `docs/demo.gif`.
-- [ ] **README:** sections are How to use / Algorithms / How it works / Development. Rename How to use to Usage and How it works to Implementation, and move Algorithms under Implementation as a `###`.
+- Nothing outstanding.

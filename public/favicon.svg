@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Map Pathfinder</title>
+  <rect width="64" height="64" rx="2" fill="#12261A"/>
+  <g fill="#1F3D2B">
+    <rect x="18" y="18" width="10" height="10"/>
+    <rect x="36" y="18" width="10" height="10"/>
+    <rect x="18" y="36" width="10" height="10"/>
+    <rect x="36" y="36" width="10" height="10"/>
+  </g>
+  <path d="M13 51 V32 H32 V13 H47" fill="none" stroke="#E8DFCB" stroke-width="4" stroke-linejoin="miter"/>
+  <circle cx="13" cy="51" r="5.5" fill="#E8DFCB"/>
+  <rect x="45" y="7.5" width="11" height="11" fill="#CDEB3B" stroke="#12261A" stroke-width="2"/>
+</svg>

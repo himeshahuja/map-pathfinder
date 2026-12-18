@@ -1,34 +1,34 @@
 import { RoadGraph, BudgetError, pathLength, mercator, MAX_TILES } from './graph';
 import { Z, EXTENT } from './tiles';
 import { ALGORITHMS, type AlgoKey, type Search } from './algorithms';
-import { type BaseMap, type Theme, createMap } from './maps';
+import { type BaseMap, type Theme, alpha, createMap } from './maps';
+import { tokens } from '../design/tokens';
 
 // Default view: UVA Grounds to the Downtown Mall, Charlottesville.
 const DEFAULT_VIEW = { lat: 38.0335, lon: -78.4925, zoom: 14.6 };
 const DEMO = { start: [38.0356, -78.5034] as const, end: [38.0302, -78.4801] as const };
 export const SPEEDS = [1, 2, 4, 8, 16, 32, 64, 128, 512, 4096]; // nodes settled per frame
 
-// Keep in sync with the --c-* variables in styles.css.
+// Search colours, from the design tokens. Start and goal differ by shape
+// (circle, square) as well as by position, so colour is never the only cue.
 const PALETTES: Record<Theme, {
-  road: string; explored: [string, string]; path: string; casing: string; glow: string; start: string; end: string;
+  road: string; explored: [string, string]; path: string; casing: string; marker: string; ring: string;
 }> = {
-  dark: {
-    road: 'rgba(255, 255, 255, 0.09)',
-    explored: ['rgba(56, 189, 248, 0.85)', 'rgba(232, 121, 249, 0.85)'],
-    path: '#ffb020',
-    casing: 'rgba(8, 10, 16, 0.9)',
-    glow: 'rgba(255, 176, 32, 0.7)',
-    start: '#22c55e',
-    end: '#f43f5e',
+  cardstock: {
+    road: alpha(tokens.ink, 0.14),
+    explored: [alpha(tokens.forest, 0.85), alpha(tokens.forestMoss, 0.75)],
+    path: tokens.spark,
+    casing: tokens.ink,
+    marker: tokens.ink,
+    ring: tokens.cardstock,
   },
-  light: {
-    road: 'rgba(60, 64, 67, 0.2)',
-    explored: ['rgba(26, 115, 232, 0.8)', 'rgba(147, 52, 230, 0.8)'],
-    path: '#ff6d00',
-    casing: '#ffffff',
-    glow: 'rgba(255, 109, 0, 0.35)',
-    start: '#188038',
-    end: '#d93025',
+  forest: {
+    road: alpha(tokens.onForest, 0.1),
+    explored: [alpha(tokens.onForest, 0.7), tokens.forestMoss],
+    path: tokens.spark,
+    casing: tokens.forestDeep,
+    marker: tokens.onForest,
+    ring: tokens.forestDeep,
   },
 };
 
@@ -211,16 +211,17 @@ export class Pathfinder {
     this.drawExploredRange(0, this.state.exFrom.length);
   }
 
-  private drawMarker(node: number, ll: LatLon | null, color: string) {
+  private drawMarker(node: number, ll: LatLon | null, shape: 'circle' | 'square') {
     if (!ll) return;
-    const { ctxT } = this;
+    const { ctxT, C } = this;
     const p = node >= 0 ? { x: this.px(node), y: this.py(node) } : this.llPx(ll);
     ctxT.beginPath();
-    ctxT.arc(p.x, p.y, 8, 0, Math.PI * 2);
-    ctxT.fillStyle = color;
+    if (shape === 'circle') ctxT.arc(p.x, p.y, 8, 0, Math.PI * 2);
+    else ctxT.rect(p.x - 7.5, p.y - 7.5, 15, 15);
+    ctxT.fillStyle = C.marker;
     ctxT.fill();
     ctxT.lineWidth = 3;
-    ctxT.strokeStyle = '#fff';
+    ctxT.strokeStyle = C.ring;
     ctxT.stroke();
   }
 
@@ -239,17 +240,13 @@ export class Pathfinder {
       ctxT.strokeStyle = C.casing;
       ctxT.lineWidth = 9;
       ctxT.stroke();
-      ctxT.save();
-      ctxT.shadowColor = C.glow;
-      ctxT.shadowBlur = 14;
       ctxT.strokeStyle = C.path;
       ctxT.lineWidth = 5;
       ctxT.stroke();
-      ctxT.restore();
     }
 
-    this.drawMarker(state.start, state.startLL, C.start);
-    this.drawMarker(state.end, state.endLL, C.end);
+    this.drawMarker(state.start, state.startLL, 'circle');
+    this.drawMarker(state.end, state.endLL, 'square');
   }
 
   private redrawAll() {
