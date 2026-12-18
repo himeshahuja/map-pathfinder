@@ -3,32 +3,39 @@
 //   { from, to, side }    a node was settled (for animating the search)
 // and it returns the path as an array of node indices, or null.
 // State lives in plain arrays because the graph keeps gaining nodes mid-search.
-import { MinHeap } from './heap.js';
-import { haversine } from './graph.js';
+import { MinHeap } from './heap';
+import { type RoadGraph, haversine } from './graph';
+
+/** A search pauses on `need` until that node's tiles load, and reports each node it settles. */
+export type Step = { need: number } | { from: number; to: number; side: 0 | 1 };
+export type Search = Generator<Step, number[] | null>;
+type G = RoadGraph;
+// Sparse arrays indexed by node id: the graph keeps growing during a search.
+type Sparse = number[];
 
 const INF = Infinity;
 const WEIGHT = 1.6; // weighted A* trusts the straight-line estimate this much more
 
-function trace(prev, t) {
-  const path = [];
+function trace(prev: Sparse, t: number) {
+  const path: number[] = [];
   for (let v = t; v !== undefined && v !== -1; v = prev[v]) path.push(v);
   return path.reverse();
 }
 
-const straightLine = (g, v, t) => haversine(g.lat[v], g.lon[v], g.lat[t], g.lon[t]);
+const straightLine = (g: G, v: number, t: number) => haversine(g.lat[v], g.lon[v], g.lat[t], g.lon[t]);
 
 // A node's edges are complete only once every tile it touches has loaded.
-function* loaded(g, u) {
+function* loaded(g: G, u: number): Generator<Step, void> {
   while (!g.ready(u)) yield { need: u };
 }
 
 // Shared engine for Dijkstra, A*, and greedy best-first: they differ only in
 // how a node's priority is computed.
-function* bestFirst(g, s, t, mode) {
-  const dist = [];
-  const prev = [];
-  const done = [];
-  const heap = new MinHeap();
+function* bestFirst(g: G, s: number, t: number, mode: 'astar' | 'weighted' | 'dijkstra' | 'greedy'): Search {
+  const dist: Sparse = [];
+  const prev: Sparse = [];
+  const done: Sparse = [];
+  const heap = new MinHeap<number>();
   const weight = mode === 'weighted' ? WEIGHT : 1;
   dist[s] = 0;
   prev[s] = -1;
@@ -62,7 +69,7 @@ function* bestFirst(g, s, t, mode) {
 }
 
 // Joins the two halves of a bidirectional search at the meeting node.
-function joinAt(prevF, prevB, meet) {
+function joinAt(prevF: Sparse, prevB: Sparse, meet: number) {
   const path = trace(prevF, meet);
   for (let v = prevB[meet]; v !== undefined && v !== -1; v = prevB[v]) path.push(v);
   return path;
@@ -71,13 +78,13 @@ function joinAt(prevF, prevB, meet) {
 // Bidirectional A* with the average potential p(v) = (h(v,t) - h(s,v)) / 2:
 // forward keys are d + p, backward keys d - p, and the search may stop once the
 // two smallest keys add up to the best path found. Still optimal.
-function* bidirectionalAstar(g, s, t) {
+function* bidirectionalAstar(g: G, s: number, t: number): Search {
   if (s === t) { yield { from: -1, to: s, side: 0 }; return [s]; }
-  const p = (v) => (straightLine(g, v, t) - haversine(g.lat[s], g.lon[s], g.lat[v], g.lon[v])) / 2;
-  const dist = [[], []];
-  const prev = [[], []];
-  const done = [[], []];
-  const heaps = [new MinHeap(), new MinHeap()];
+  const p = (v: number) => (straightLine(g, v, t) - haversine(g.lat[s], g.lon[s], g.lat[v], g.lon[v])) / 2;
+  const dist: [Sparse, Sparse] = [[], []];
+  const prev: [Sparse, Sparse] = [[], []];
+  const done: [Sparse, Sparse] = [[], []];
+  const heaps = [new MinHeap<number>(), new MinHeap<number>()];
   const adjs = [g.adj, g.radj];
   dist[0][s] = 0;
   dist[1][t] = 0;
@@ -91,7 +98,7 @@ function* bidirectionalAstar(g, s, t) {
 
   while (heaps[0].size && heaps[1].size) {
     if (heaps[0].peekPri() + heaps[1].peekPri() >= best) break;
-    const side = heaps[0].peekPri() <= heaps[1].peekPri() ? 0 : 1;
+    const side: 0 | 1 = heaps[0].peekPri() <= heaps[1].peekPri() ? 0 : 1;
     const u = heaps[side].pop();
     if (done[side][u]) continue;
     yield* loaded(g, u);
@@ -118,11 +125,11 @@ function* bidirectionalAstar(g, s, t) {
 }
 
 // Breadth-first from both ends, always growing the smaller frontier.
-function* bidirectionalBfs(g, s, t) {
+function* bidirectionalBfs(g: G, s: number, t: number): Search {
   if (s === t) { yield { from: -1, to: s, side: 0 }; return [s]; }
-  const prev = [[], []];
-  const seen = [[], []];
-  const queues = [[s], [t]];
+  const prev: [Sparse, Sparse] = [[], []];
+  const seen: [Sparse, Sparse] = [[], []];
+  const queues: [number[], number[]] = [[s], [t]];
   const heads = [0, 0];
   const adjs = [g.adj, g.radj];
   seen[0][s] = 1;
@@ -131,7 +138,7 @@ function* bidirectionalBfs(g, s, t) {
   prev[1][t] = -1;
 
   while (heads[0] < queues[0].length && heads[1] < queues[1].length) {
-    const side = queues[0].length - heads[0] <= queues[1].length - heads[1] ? 0 : 1;
+    const side: 0 | 1 = queues[0].length - heads[0] <= queues[1].length - heads[1] ? 0 : 1;
     const u = queues[side][heads[side]++];
     yield* loaded(g, u);
     yield { from: prev[side][u], to: u, side };
@@ -146,12 +153,12 @@ function* bidirectionalBfs(g, s, t) {
   return null;
 }
 
-function* bidirectional(g, s, t) {
+function* bidirectional(g: G, s: number, t: number): Search {
   if (s === t) { yield { from: -1, to: s, side: 0 }; return [s]; }
-  const dist = [[], []];
-  const prev = [[], []];
-  const done = [[], []];
-  const heaps = [new MinHeap(), new MinHeap()];
+  const dist: [Sparse, Sparse] = [[], []];
+  const prev: [Sparse, Sparse] = [[], []];
+  const done: [Sparse, Sparse] = [[], []];
+  const heaps = [new MinHeap<number>(), new MinHeap<number>()];
   const adjs = [g.adj, g.radj]; // the backward search walks edges in reverse
   dist[0][s] = 0;
   dist[1][t] = 0;
@@ -166,7 +173,7 @@ function* bidirectional(g, s, t) {
   while (heaps[0].size && heaps[1].size) {
     // Stop once neither frontier can lead to anything shorter than the best meeting.
     if (heaps[0].peekPri() + heaps[1].peekPri() >= best) break;
-    const side = heaps[0].peekPri() <= heaps[1].peekPri() ? 0 : 1;
+    const side: 0 | 1 = heaps[0].peekPri() <= heaps[1].peekPri() ? 0 : 1;
     const u = heaps[side].pop();
     if (done[side][u]) continue;
     yield* loaded(g, u);
@@ -194,9 +201,9 @@ function* bidirectional(g, s, t) {
   return joinAt(prev[0], prev[1], meet);
 }
 
-function* bfs(g, s, t) {
-  const prev = [];
-  const seen = [];
+function* bfs(g: G, s: number, t: number): Search {
+  const prev: Sparse = [];
+  const seen: Sparse = [];
   const queue = [s];
   seen[s] = 1;
   prev[s] = -1;
@@ -217,14 +224,14 @@ function* bfs(g, s, t) {
   return null;
 }
 
-function* dfs(g, s, t) {
-  const prev = [];
-  const done = [];
+function* dfs(g: G, s: number, t: number): Search {
+  const prev: Sparse = [];
+  const done: Sparse = [];
   const stack = [s, -1]; // flat pairs of (node, parent)
 
   while (stack.length) {
-    const p = stack.pop();
-    const u = stack.pop();
+    const p = stack.pop()!;
+    const u = stack.pop()!;
     if (done[u]) continue;
     yield* loaded(g, u);
     done[u] = 1;
@@ -239,7 +246,9 @@ function* dfs(g, s, t) {
   return null;
 }
 
-export const ALGORITHMS = {
+export type AlgoKey = 'astar' | 'bidirectionalAstar' | 'weighted' | 'dijkstra' | 'bidirectional' | 'greedy' | 'bfs' | 'bidirectionalBfs' | 'dfs';
+
+export const ALGORITHMS: Record<AlgoKey, { name: string; desc: string; run: (g: G, s: number, t: number) => Search }> = {
   astar: {
     name: 'A*',
     desc: 'Dijkstra steered by straight-line distance to the goal. Shortest path, far fewer nodes.',

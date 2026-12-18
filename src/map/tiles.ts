@@ -7,23 +7,28 @@ export const Z = 14;          // the most detailed zoom the tiles have
 export const EXTENT = 4096;   // tile-local units per tile edge (normalised)
 
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
-const ROAD_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']);
+export type RoadClass = 'motorway' | 'trunk' | 'primary' | 'secondary' | 'tertiary' | 'minor' | 'service';
+export type Pt = [number, number];
+export interface Way { pts: Pt[]; tags: { class: RoadClass; oneway: Value } }
+type Value = string | number | boolean | null;
 
-let templatePromise = null;
+const ROAD_CLASSES = new Set<unknown>(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']);
 
-function tileTemplate() {
+let templatePromise: Promise<string> | null = null;
+
+function tileTemplate(): Promise<string> {
   if (!templatePromise) {
     templatePromise = fetch(TILEJSON)
       .then((r) => r.json())
-      .then((j) => j.tiles[0])
+      .then((j: { tiles: string[] }) => j.tiles[0])
       .catch((err) => { templatePromise = null; throw err; });
   }
   return templatePromise;
 }
 
 // Returns road pieces in global tile units ([x, y] with x = tileX * EXTENT + local x).
-export async function fetchRoadTile(tx, ty) {
-  const url = (await tileTemplate()).replace('{z}', Z).replace('{x}', tx).replace('{y}', ty);
+export async function fetchRoadTile(tx: number, ty: number): Promise<Way[]> {
+  const url = (await tileTemplate()).replace('{z}', String(Z)).replace('{x}', String(tx)).replace('{y}', String(ty));
   const res = await fetch(url);
   if (res.status === 204 || res.status === 404) return [];
   if (!res.ok) throw new Error(`tile ${tx},${ty}: HTTP ${res.status}`);
@@ -38,7 +43,11 @@ export async function fetchRoadTile(tx, ty) {
 // --- Minimal protobuf reader for the Mapbox Vector Tile format ---------------------
 
 class Reader {
-  constructor(buf, start = 0, end = buf.length) {
+  buf: Uint8Array;
+  pos: number;
+  end: number;
+
+  constructor(buf: Uint8Array, start = 0, end = buf.length) {
     this.buf = buf;
     this.pos = start;
     this.end = end;
@@ -56,14 +65,14 @@ class Reader {
     return result;
   }
 
-  bytes() {
+  bytes(): [number, number] {
     const len = this.varint();
     const start = this.pos;
     this.pos += len;
     return [start, this.pos];
   }
 
-  skip(type) {
+  skip(type: number) {
     if (type === 0) this.varint();
     else if (type === 1) this.pos += 8;
     else if (type === 2) this.pos += this.varint();
@@ -72,7 +81,7 @@ class Reader {
   }
 
   // Calls fn(field, type) for each field; fn returns true when it consumed the value.
-  fields(fn) {
+  fields(fn: (field: number, type: number) => boolean) {
     while (this.pos < this.end) {
       const tag = this.varint();
       const field = tag >> 3;
@@ -83,13 +92,13 @@ class Reader {
 }
 
 const utf8 = new TextDecoder();
-const zigzag = (n) => (n % 2 ? -(n + 1) / 2 : n / 2);
+const zigzag = (n: number) => (n % 2 ? -(n + 1) / 2 : n / 2);
 
-function readValue(buf, start, end) {
+function readValue(buf: Uint8Array, start: number, end: number): Value {
   const r = new Reader(buf, start, end);
   const view = new DataView(buf.buffer, buf.byteOffset);
-  let value = null;
-  r.fields((field, type) => {
+  let value: Value = null;
+  r.fields((field) => {
     if (field === 1) { const [s, e] = r.bytes(); value = utf8.decode(buf.subarray(s, e)); return true; }
     if (field === 2) { value = view.getFloat32(r.pos, true); r.pos += 4; return true; }
     if (field === 3) { value = view.getFloat64(r.pos, true); r.pos += 8; return true; }
@@ -101,17 +110,17 @@ function readValue(buf, start, end) {
   return value;
 }
 
-function readPacked(r) {
+function readPacked(r: Reader) {
   const [s, e] = r.bytes();
   const sub = new Reader(r.buf, s, e);
-  const out = [];
+  const out: number[] = [];
   while (sub.pos < e) out.push(sub.varint());
   return out;
 }
 
-function decodeLines(cmds, scale, ox, oy) {
-  const lines = [];
-  let line = null;
+function decodeLines(cmds: number[], scale: number, ox: number, oy: number) {
+  const lines: Pt[][] = [];
+  let line: Pt[] | null = null;
   let x = 0;
   let y = 0;
   for (let i = 0; i < cmds.length;) {
@@ -122,25 +131,25 @@ function decodeLines(cmds, scale, ox, oy) {
     for (let k = 0; k < count; k++) {
       x += zigzag(cmds[i++]);
       y += zigzag(cmds[i++]);
-      const p = [ox + Math.round(x * scale), oy + Math.round(y * scale)];
-      if (cmd === 1) { line = [p]; lines.push(line); } else line.push(p);
+      const p: Pt = [ox + Math.round(x * scale), oy + Math.round(y * scale)];
+      if (cmd === 1) { line = [p]; lines.push(line); } else line!.push(p);
     }
   }
   return lines;
 }
 
-function extractRoads(buf, tx, ty) {
+function extractRoads(buf: Uint8Array, tx: number, ty: number): Way[] {
   const tile = new Reader(buf);
-  const out = [];
+  const out: Way[] = [];
   tile.fields((field, type) => {
     if (field !== 3 || type !== 2) return false;
     const [ls, le] = tile.bytes();
     const layer = new Reader(buf, ls, le);
     let name = '';
     let extent = 4096;
-    const keys = [];
-    const values = [];
-    const features = [];
+    const keys: string[] = [];
+    const values: Value[] = [];
+    const features: [number, number][] = [];
     layer.fields((f) => {
       if (f === 1) { const [s, e] = layer.bytes(); name = utf8.decode(buf.subarray(s, e)); return true; }
       if (f === 2) { features.push(layer.bytes()); return true; }
@@ -156,9 +165,9 @@ function extractRoads(buf, tx, ty) {
     const y0 = ty * EXTENT;
     for (const [fs, fe] of features) {
       const fr = new Reader(buf, fs, fe);
-      let tags = [];
+      let tags: number[] = [];
       let geomType = 0;
-      let geometry = [];
+      let geometry: number[] = [];
       fr.fields((f) => {
         if (f === 2) { tags = readPacked(fr); return true; }
         if (f === 3) { geomType = fr.varint(); return true; }
@@ -166,10 +175,10 @@ function extractRoads(buf, tx, ty) {
         return false;
       });
       if (geomType !== 2) continue; // LineString only
-      const props = {};
+      const props: Record<string, Value> = {};
       for (let i = 0; i < tags.length; i += 2) props[keys[tags[i]]] = values[tags[i + 1]];
       if (!ROAD_CLASSES.has(props.class)) continue;
-      const wayTags = { class: props.class, oneway: props.oneway ?? 0 };
+      const wayTags = { class: props.class as RoadClass, oneway: props.oneway ?? 0 };
       for (const line of decodeLines(geometry, scale, x0, y0)) {
         for (const pts of clipLine(line, x0, y0, x0 + EXTENT, y0 + EXTENT)) out.push({ pts, tags: wayTags });
       }
@@ -181,7 +190,7 @@ function extractRoads(buf, tx, ty) {
 
 // --- Exact clipping to the tile square (Liang–Barsky per segment) ------------------
 
-function clipSegment(ax, ay, bx, by, x0, y0, x1, y1) {
+function clipSegment(ax: number, ay: number, bx: number, by: number, x0: number, y0: number, x1: number, y1: number): [number, number, number, number, boolean] | null {
   let t0 = 0;
   let t1 = 1;
   const dx = bx - ax;
@@ -205,22 +214,22 @@ function clipSegment(ax, ay, bx, by, x0, y0, x1, y1) {
   return [ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy, t1 < 1];
 }
 
-function clipLine(line, x0, y0, x1, y1) {
-  const pieces = [];
-  let cur = null;
+function clipLine(line: Pt[], x0: number, y0: number, x1: number, y1: number) {
+  const pieces: Pt[][] = [];
+  let cur: Pt[] | null = null;
   for (let i = 1; i < line.length; i++) {
     const [ax, ay] = line[i - 1];
     const [bx, by] = line[i];
     const seg = clipSegment(ax, ay, bx, by, x0, y0, x1, y1);
     if (!seg) { cur = null; continue; }
-    const p = [Math.round(seg[0]), Math.round(seg[1])];
-    const q = [Math.round(seg[2]), Math.round(seg[3])];
+    const p: Pt = [Math.round(seg[0]), Math.round(seg[1])];
+    const q: Pt = [Math.round(seg[2]), Math.round(seg[3])];
     const last = cur && cur[cur.length - 1];
     if (!last || last[0] !== p[0] || last[1] !== p[1]) {
       cur = [p];
       pieces.push(cur);
     }
-    cur.push(q);
+    cur!.push(q);
     if (seg[4]) cur = null; // left the tile
   }
   return pieces.filter((pts) => pts.length > 1);

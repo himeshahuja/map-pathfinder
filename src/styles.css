@@ -53,10 +53,10 @@ html, body {
   background: #0b0e14;
 }
 
-#map-wrap { position: fixed; inset: 0; }
-#map { position: absolute; inset: 0; }
+.map-wrap { position: fixed; inset: 0; }
+.map { position: absolute; inset: 0; }
 
-#map-wrap > canvas {
+.map-wrap > canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -65,7 +65,7 @@ html, body {
   z-index: 3;
 }
 
-#panel {
+.panel {
   position: fixed;
   top: 12px;
   left: 12px;
@@ -166,7 +166,7 @@ footer { margin-top: 12px; }
 .maplibregl-ctrl-attrib { font-size: 11px; }
 
 @media (max-width: 640px) {
-  #panel {
+  .panel {
     top: auto;
     bottom: 8px;
     left: 8px;
